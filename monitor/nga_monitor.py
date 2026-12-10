@@ -549,16 +549,13 @@ def send_wecom_msg(content):
 
 
 def push_post(post):
-    """把一条新发言推送成企业微信消息（紧凑格式，尽量保留完整正文）。
+    """把一条新发言推送成企业微信消息（与回溯补报同款简洁风格）。
 
-    作者与时间分两行，分别带「作者：/时间：」前缀；
-    作者有名称则不显示 UID（无名时回退显示 UID）；
-    内容使用企业微信引用格式（每行前缀 "> "）；
-    并按企业微信 markdown 正文 4096 字节上限自动截断——优先保住元数据，正文尽量多留。
+    标题行是「🔔 作者链接 + 时间」，正文用引用格式（每行 "> "）另起一行；
+    按企业微信 markdown 4096 字节上限截断——优先保住标题，正文尾部让位。
     """
     author = post.get("author") or "未知"
     authorid = post.get("authorid") or "?"
-    tm = post.get("time") or "未知"
     url = post.get("url") or ""
     text = post.get("content_text") or clean_text(post.get("content", ""))
     if not text.strip():
@@ -566,34 +563,30 @@ def push_post(post):
 
     # 作者有名称就不带 UID；无名时回退显示 UID 作为唯一标识
     author_disp = author if author != "未知" else f"UID {authorid}"
-    # 内容每行加 "> " 前缀（企业微信引用格式）
-    quoted = "> " + "\n> ".join(text.split("\n"))
+    label = f"[{author_disp}]({url})" if url else author_disp
+    # 时间后置在正文末尾，格式与回溯一致；ts 缺失时回退到 post["time"] 字符串
+    ts = post.get("ts") or 0
+    tm = (datetime.fromtimestamp(ts).strftime("%Y.%m.%d %H:%M") if ts
+          else (post.get("time") or "未知"))
 
-    def build(q):
-        return (
-            f"🔔 NGA大佬新发言\n"
-            f"作者：{author_disp}\n"
-            f"时间：{tm}\n"
-            f"{q}\n"
-            f"🔗 [点此查看]({url})"
-        )
+    def build(t):
+        return f"🔔 {label} {tm}\n> {t}"
 
-    content = build(quoted)
-    # 企业微信 markdown 正文上限 4096 字节；超了就从正文尾部截断，绝不丢元数据
+    content = build("\n> ".join(text.split("\n")))
     max_bytes = 4096
     if len(content.encode("utf-8")) > max_bytes:
-        # 不含正文的模板体积 + 每行 ">" 前缀（首行 "> " 与每行分隔 "\n> " 合计 2×(换行数+1) 字节）
-        overhead = len(build("").encode("utf-8")) + 2 * text.count("\n") + 2
+        # build 模板已含首行 "> "；正文内每个换行还要补 "\n> " 相比 "\n" 多出的 2 字节
+        overhead = len(build("").encode("utf-8")) + 2 * text.count("\n")
         budget = max_bytes - overhead - 3            # 留 3 字节给省略号
         if budget > 0:
             cut = text.encode("utf-8")[:budget].decode("utf-8", "ignore")
-            content = build("> " + "\n> ".join(cut.split("\n")) + "…")
+            content = build("\n> ".join(cut.split("\n")) + "…")
     return send_wecom_msg(content)
 
 
 def push_gap_report(posts, floor):
-    """断档发言按帖子合并推送：同一帖子的发言合并成一条，标题接帖子标题和
-    时间范围，正文按作者逐条列出（作者名带过滤视图链接、无时间）。
+    """断档发言按帖子合并推送：同一帖子的发言合并成一条，标题只带帖子标题，
+    正文按作者逐条列出，每条是「作者链接 + 时间」在前、正文在后（冒号分隔）。
 
     断档 = 启动前发的、缓存里没有的发言（末页抓到的 + 回溯翻页补回的）。逐条
     推会刷屏，这里按 tid 分组：每个帖子一条消息，组内按时间正序；单条超过
@@ -621,7 +614,7 @@ def push_gap_report(posts, floor):
     sep = "\n> \n"    # 作者回复之间用空引用行分隔
 
     def _fmt(ts):
-        return datetime.fromtimestamp(ts).strftime("%m-%d %H:%M")
+        return datetime.fromtimestamp(ts).strftime("%Y.%m.%d %H:%M")
 
     all_ok = True
     # 帖子间按最新发言时间倒序
@@ -631,19 +624,18 @@ def push_gap_report(posts, floor):
             reverse=True):
         items = sorted(th["items"], key=lambda x: x.get("ts") or 0)
         title = th["title"] or f"tid {tid}"
-        head = (f"📋 NGA 回溯 · {title}\n"
-                f"时间：{_fmt(items[0]['ts'])} ~ {_fmt(items[-1]['ts'])}"
-                f"（{len(items)} 条）\n")
+        head = f"📋 回溯 · {title}（{len(items)} 条）\n"
 
         blocks = []
         for p in items:
             name = p.get("author") or f"UID {p.get('authorid') or '?'}"
             url = p.get("url") or ""
             label = f"[{name}]({url})" if url else name
+            tm = _fmt(p["ts"])
             text = (p.get("content_text") or clean_text(p.get("content", ""))).strip()
             if not text:
                 text = "（无文字内容，点链接查看）"
-            blocks.append(f"> {label}：" + "\n> ".join(text.split("\n")))
+            blocks.append(f"> {label} {tm}：" + "\n> ".join(text.split("\n")))
 
         # 每片都要带 head 和 [i/n] 标识，预留其字节后打包正文块
         reserve = len((head + " [99/99]\n").encode("utf-8")) + 16
