@@ -753,9 +753,38 @@ class NgaMonitor:
                     tt = p.get("thread_title")
                     if tt:
                         self.thread_titles[str(p.get("tid"))] = tt
+                # 合并轮转备份里主存档缺失的老发言：历史上被上限截掉的 pid 可能只存在于
+                # .bak 中。全量保存后这些也有价值，按 pid 去重补回，避免永久丢失。
+                merged = 0
+                for i in range(1, CACHE_BACKUP_KEEP + 1):
+                    bak_path = f"{POSTS_CACHE_PATH}.bak{i}"
+                    if not os.path.exists(bak_path):
+                        continue
+                    try:
+                        with open(bak_path, "r", encoding="utf-8") as f:
+                            bak_posts = (json.load(f) or {}).get("posts") or []
+                    except Exception:
+                        continue
+                    for p in bak_posts:
+                        pid = str(p.get("pid") or "")
+                        if not pid or pid in self.seen_pids:
+                            continue
+                        self.seen_pids.add(pid)
+                        if "content" in p:
+                            p["content_text"] = clean_text(p.get("content", ""))
+                        p["url"] = normalize_post_url(p.get("url") or "")
+                        self.posts.append(p)
+                        tt = p.get("thread_title")
+                        if tt:
+                            self.thread_titles[str(p.get("tid"))] = tt
+                        merged += 1
+                if merged:
+                    self.posts.sort(key=lambda x: x.get("ts", 0), reverse=True)
                 if self.seen_pids:
                     self.seeded = True
-                self._cache_count_cached = len(posts)
+                self._cache_count_cached = len(self.posts)
+                if merged:
+                    print(f"[{datetime.now():%H:%M:%S}] 已从轮转备份补回 {merged} 条主存档缺失的历史发言。")
             span = ""
             try:
                 ts = [p.get("ts", 0) for p in posts if p.get("ts")]
@@ -1336,11 +1365,10 @@ class NgaMonitor:
         """
         try:
             with self.lock:
+                # 全量保存：不再按条数截断。页面按 tid/作者/时间筛选的是完整历史，
+                # 截断会让老发言永久消失，与「本地留一份完整备份」的用途冲突。
+                # 容量参考：约 900 字节/条，一年两万条也就十几 MB，解析与筛选无压力。
                 posts = self.posts
-                # 上限保护：长期运行避免无限膨胀，仅保留最新的若干条（仍远多于「末页」）
-                CAP = 5000
-                if len(posts) > CAP:
-                    posts = posts[:CAP]
                 data = {
                     "updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                     "posts": posts,
