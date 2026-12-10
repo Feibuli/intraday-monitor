@@ -230,32 +230,41 @@ _ENTITY_MAP = {"&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">",
 
 def clean_text(s):
     """把 NGA 帖子内容转为可读纯文本：
-      - 去掉 HTML 标签
-      - 剔除 NGA BBCode 标记（[b]/[color=]/[url=]/[img]/[quote] 等），但保留标记内的真实文字
-      - 去掉 NGA 自动生成的引用头部（[b]Reply … Post by … (date)[/b]）
-    只删“标记/脚手架”，不删作者发言的正文文字（发言一字不丢）。
+      - <br> 转换行，保留段落结构
+      - 去掉 HTML 标签与 BBCode 标记本身，但标记内的文字按原文保留（不改写措辞）
+      - 回复头 Reply to … Post by … 与引用头 Post by … 后都不换行，头与后随文字同一行
+      - 引用块 [quote]…[/quote] 后留一个换行，再接正文
+    只删“标记/脚手架”，既不删也不改写作者的原文文字。
     """
     if not s:
         return ""
-    # 1) HTML 标签 → 空格
+    # 1) <br> 先转换行：NGA 用 <br/><br/> 分段，若当 HTML 标签换成空格会把段落全糊在一起
+    s = re.sub(r"<br\s*/?>", "\n", s, flags=re.I)
+    # 2) 其余 HTML 标签 → 空格
     s = _TAG_RE.sub(" ", s)
-    # 2) NGA 链接：保留文字，去掉 [url=...]/[url] 包裹
+    # 3) NGA 链接：保留文字，去掉 [url=...]/[url] 包裹
     s = re.sub(r"\[url=[^\]]*\](.*?)\[/url\]", r"\1", s, flags=re.S)
     s = re.sub(r"\[url\](.*?)\[/url\]", r"\1", s, flags=re.S)
-    # 3) 图片标记：替换为「[图片]」占位（图片本身无文字，但保留非空以免推送内容变空）
+    # 4) 图片标记：替换为「[图片]」占位（图片本身无文字，但保留非空以免推送内容变空）
     s = re.sub(r"\[img[^\]]*\].*?\[/img\]", " [图片] ", s, flags=re.S)
-    # 4) NGA 引用头部：[b]Reply to [pid=..]Reply[/pid] Post by [uid=..]NAME[/uid] (date)[/b]
-    #    用非贪婪匹配到首个 [/b] 为止——绝不吞掉 [/b] 之后的真实发言（曾因贪婪 [^\n]* 吃掉整条正文）。
-    s = re.sub(r"\[b\]Reply\b.*?\[/b\]", " ", s, flags=re.S)
-    # 5) 其余 BBCode 标记（[b] [/b] [color=..] [/color] [size=..] [quote] [/quote] [i] [u] [s:xx] [pid=..] [uid=..] 等）
-    #    移除标记本身，保留标记内的文字
+    # 5) 回复头 [b]Reply to …[/b]：文字按原文保留，不改写；头后不换行，紧随的空行压成单空格
+    #    （原文有的 [/b] 紧接正文、有的隔 <br/><br/>，统一成同一行更紧凑）
+    s = re.sub(r"(\[b\]Reply to\b.*?\[/b\])[ \t]*(?:\n[ \t]*)+", r"\1 ", s, flags=re.S)
+    # 6) 引用头 [b]Post by …[/b] 后同样不换行，让「引用头 + 被引用的话」落在同一行
+    s = re.sub(r"(\[b\]Post by\b.*?\[/b\])[ \t]*(?:\n[ \t]*)+", r"\1 ", s, flags=re.S)
+    # 7) 引用块结束 [/quote]：后面恰好留一个换行再接正文（原文常是 <br/><br/> 会变成空行，
+    #    这里压成单换行，避免引用和正文之间空一行）
+    s = re.sub(r"\[/quote\][ \t]*(?:\n[ \t]*)+", "[/quote]\n", s)
+    # 8) 其余 BBCode 标记（[b] [/b] [color=..] [size=..] [quote] [i] [u] [s:xx] [pid=..] [uid=..] 等）
+    #    移除标记本身，保留标记内的文字——Reply/Post by/用户名/日期全部照原文输出。
     s = re.sub(r"\[/?[a-zA-Z][a-zA-Z0-9]*[^\]]*\]", " ", s)
-    # 6) HTML 实体
+    # 9) HTML 实体
     for k, v in _ENTITY_MAP.items():
         s = s.replace(k, v)
     s = html.unescape(s)
-    # 7) 折叠多余空白：横向空白压成单空格，纵向最多保留一个空行（保留段落结构）
+    # 10) 折叠多余空白：横向空白压成单空格，纵向最多保留一个空行（保留段落结构）
     s = re.sub(r"[ \t　]+", " ", s)
+    s = re.sub(r" *\n *", "\n", s)
     s = re.sub(r"\n{3,}", "\n\n", s)
     return s.strip()
 
