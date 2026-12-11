@@ -233,7 +233,7 @@ def clean_text(s):
       - <br> 转换行，保留段落结构
       - 去掉 HTML 标签与 BBCode 标记本身，但标记内的文字按原文保留（不改写措辞）
       - 回复头 Reply to … Post by … 与引用头 Post by … 后都不换行，头与后随文字同一行
-      - 引用块 [quote]…[/quote] 后留一个换行，再接正文
+      - 引用块 [quote]…[/quote] 后空一行再接正文；正文内部连续空行压成单换行
     只删“标记/脚手架”，既不删也不改写作者的原文文字。
     """
     if not s:
@@ -252,9 +252,9 @@ def clean_text(s):
     s = re.sub(r"(\[b\]Reply to\b.*?\[/b\])[ \t]*(?:\n[ \t]*)+", r"\1 ", s, flags=re.S)
     # 6) 引用头 [b]Post by …[/b] 后同样不换行，让「引用头 + 被引用的话」落在同一行
     s = re.sub(r"(\[b\]Post by\b.*?\[/b\])[ \t]*(?:\n[ \t]*)+", r"\1 ", s, flags=re.S)
-    # 7) 引用块结束 [/quote]：后面恰好留一个换行再接正文（原文常是 <br/><br/> 会变成空行，
-    #    这里压成单换行，避免引用和正文之间空一行）
-    s = re.sub(r"\[/quote\][ \t]*(?:\n[ \t]*)+", "[/quote]\n", s)
+    # 7) 引用块结束 [/quote]：连同其后的连续换行一起换成占位符，最后还原成【空一行】。
+    #    用占位符是因为第 10 步会把正文连续空行压成单换行，不保护就会把引用后的空行也吃掉。
+    s = re.sub(r"\[/quote\][ \t]*(?:\n[ \t]*)*", "\x01", s)
     # 8) 其余 BBCode 标记（[b] [/b] [color=..] [size=..] [quote] [i] [u] [s:xx] [pid=..] [uid=..] 等）
     #    移除标记本身，保留标记内的文字——Reply/Post by/用户名/日期全部照原文输出。
     s = re.sub(r"\[/?[a-zA-Z][a-zA-Z0-9]*[^\]]*\]", " ", s)
@@ -262,10 +262,12 @@ def clean_text(s):
     for k, v in _ENTITY_MAP.items():
         s = s.replace(k, v)
     s = html.unescape(s)
-    # 10) 折叠多余空白：横向空白压成单空格，纵向最多保留一个空行（保留段落结构）
+    # 10) 折叠多余空白：横向空白压成单空格；正文里连续换行（含空行）一律压成单个换行
     s = re.sub(r"[ \t　]+", " ", s)
     s = re.sub(r" *\n *", "\n", s)
-    s = re.sub(r"\n{3,}", "\n\n", s)
+    s = re.sub(r"\n{2,}", "\n", s)
+    # 11) 还原引用块后的空一行（第 7 步占位）；再做最终 strip
+    s = s.replace("\x01", "\n\n")
     return s.strip()
 
 
