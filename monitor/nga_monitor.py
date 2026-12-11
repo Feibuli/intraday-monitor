@@ -1277,9 +1277,13 @@ class NgaMonitor:
                     to_push.append((tid, batch))
                     self._bf_pending = [p for p in self._bf_pending
                                         if str(p.get("tid")) != str(tid)]
-        # 队列整体清空（全部帖子扒完）或回溯关闭：把还没有归属帖子的残留按帖推掉，
-        # 覆盖「末页抓到但不在回溯队列里的帖」以及重启恢复的存量批次，避免滞留。
-        if (self._bf_queue is not None and not self._bf_queue) or not (do_backfill and bf_limit > 0):
+        # 回溯关闭（bf_limit<=0）：断档只留库里、不推企微——开关关了就不该再发「回溯」消息，
+        # 末页抓到的启动前发言静默入库，页面照常可见。清掉待报池避免下次开启时补推旧的。
+        if not (do_backfill and bf_limit > 0):
+            self._bf_pending = []
+        elif self._bf_queue is not None and not self._bf_queue:
+            # 队列整体清空（全部帖子扒完）：把还没有归属帖子的残留按帖推掉，
+            # 覆盖「末页抓到但不在回溯队列里的帖」以及重启恢复的存量批次，避免滞留。
             rest = {}
             for p in self._bf_pending:
                 rest.setdefault(str(p.get("tid")), []).append(p)
