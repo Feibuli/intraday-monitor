@@ -613,7 +613,7 @@ def push_gap_report(posts, floor):
         return False
 
     MAX = 4096
-    sep = "\n> \n"    # 作者回复之间用空引用行分隔
+    sep = "\n"       # 每条发言自带「> 作者 时间：」前缀，直接换行即可区分，无需空行
 
     def _fmt(ts):
         return datetime.fromtimestamp(ts).strftime("%Y.%m.%d %H:%M")
