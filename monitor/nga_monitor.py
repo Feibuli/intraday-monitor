@@ -424,7 +424,12 @@ class _PostHTMLParser(html.parser.HTMLParser):
                 self._in_content = True
                 self._content_parts = []
         if self._in_content:
-            self._stack.append(tag)
+            # br 是自闭合标签，转成换行占位交给 clean_text 统一处理；
+            # 不能入栈，否则没有配对的 endtag，会卡住 postcontent 的栈配对。
+            if tag == "br":
+                self._content_parts.append("<br/>")
+            else:
+                self._stack.append(tag)
 
     def handle_endtag(self, tag):
         if self._in_content:
